@@ -93,5 +93,5 @@ export function assess(collection: Collection, sessionId: string, at: number) {
   return { status: problems.length ? "pending" as const : "ready" as const, session: sessionId,
     classId: session.classId, region: session.region, telescope: session.telescope, at,
     evidence: dedup(evidence), records, enrolled, evaluation, problems, conflicts: conflict,
-    overlapCount: overlapping.length };
+    overlapCount: overlapping.length, overlaps: overlapping };
 }

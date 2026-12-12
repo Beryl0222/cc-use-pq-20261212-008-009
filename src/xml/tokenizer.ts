@@ -1,12 +1,17 @@
 import { createHash } from "node:crypto";
 
 export const limits = {
-  stream: 12 * 1024 * 1024,
-  collection: 24 * 1024 * 1024,
+  // The task envelope is 16 MiB of raw station input; every source stream and
+  // the aggregated archive stay inside that same byte budget.
+  stream: 16 * 1024 * 1024,
+  collection: 16 * 1024 * 1024,
   tag: 3072,
   text: 12288,
   elements: 8192,
   faults: 512,
+  // Diagnostic rows returned by a report are capped here even though the true
+  // fault and gap totals are always counted in full.
+  diagnostics: 200,
 } as const;
 
 export const hash = (value: Buffer | string) => createHash("sha256").update(value).digest("hex");

@@ -42,3 +42,52 @@ export function project() {
 export function logs(sources: Record<string, Evidence[]>, n = 17) {
   return archive(Object.entries(sources).map(([source, values]) => readLog(source, fragments(full(values), n))));
 }
+
+/**
+ * A second, self-contained ready classroom group. `uid` is the group/session
+ * identifier (and must satisfy the record code grammar); station source ids are
+ * derived with a `-session/-field/-teacher` suffix so the two namespaces stay
+ * distinct. It lets batch scenarios exercise several independent groups.
+ */
+export function groupFixture(uid: string) {
+  if (!/^[a-z][a-z0-9-]{0,11}$/.test(uid)) {
+    throw new RangeError("invalid group uid");
+  }
+  const session: Session = { kind: "session", id: uid, classId: `class-${uid}`,
+    telescope: `sky-${uid}`, starts: 100, until: 160, region: "north", limit: 5 };
+  const capture: Capture = { kind: "capture", id: `${uid}-moon`, session: session.id, from: 110, to: 119,
+    label: `${uid} 月海 & 土星 🌙`, signal: 72, imageDigest: hash("mock-image-" + uid) };
+  const sky: Weather = { kind: "weather", id: `${uid}-clear`, telescope: session.telescope,
+    from: 100, to: 160, clarity: 79, calibrator: `meter-${uid}` };
+  const authorize: Lecturer = { kind: "lecturer", id: `${uid}-teacher-a`, educator: `tutor-${uid}-1`,
+    classId: session.classId, from: 109, to: 190, scope: "capture" };
+  const authorizeGroup: Lecturer = { ...authorize, id: `${uid}-teacher-b`, educator: `tutor-${uid}-2`, scope: "session" };
+  const captureReview: Audit = { kind: "audit", id: `${uid}-read-c`, target: capture.id, at: 122,
+    observer: authorize.educator, outcome: "accepted", snapshot: fingerprint(capture) };
+  const sessionReview: Audit = { kind: "audit", id: `${uid}-read-s`, target: session.id, at: 170,
+    observer: authorizeGroup.educator, outcome: "accepted", snapshot: fingerprint(session) };
+  const reservation: Reservation = { kind: "reservation", id: `${uid}-app`, classId: session.classId,
+    learner: `pupil-${uid}-1`, session: session.id, created: 85, seats: 4 };
+  const sources: Record<string, Evidence[]> = {
+    [`${uid}-session`]: [session, reservation],
+    [`${uid}-field`]: [capture, sky],
+    [`${uid}-teacher`]: [authorize, authorizeGroup, captureReview, sessionReview],
+  };
+  return { uid, session, capture, sky, authorize, authorizeGroup, captureReview, sessionReview, reservation, sources };
+}
+
+/**
+ * A raw `<log>` stream whose final multibyte character is cut in half (the
+ * truncation lands one byte into a four-byte emoji inside the capture label),
+ * reproducing a delivery that stopped in the middle of a record tail.
+ */
+export function halfCharacterCutStream(capture: Capture): Buffer {
+  const complete = Buffer.from(serializeEvidence(capture));
+  const emoji = Buffer.from("🌙");
+  const at = complete.indexOf(emoji);
+  if (at === -1) {
+    throw new RangeError("fixture capture must contain a multibyte character");
+  }
+  const cut = at + 1;
+  return Buffer.concat([Buffer.from("<log>\n"), complete.subarray(0, cut)]);
+}

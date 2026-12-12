@@ -1,12 +1,14 @@
-import { writeFile } from "node:fs/promises";
+import { writeFile, mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { code, count } from "./observations/schema.js";
 import { locateOrigin, provenanceDiff } from "./observations/reconcile.js";
 import { sourceStatus } from "./observations/archive.js";
 import { instructorWindows, learnerHistory, sourceDependencies } from "./lesson/explain.js";
 import { assess } from "./lesson/review.js";
+import { batchSignOff, replayBatch, asBatchReport } from "./lesson/batch.js";
 import { classReport, differences, instrumentReport } from "./lesson/registry.js";
-import { loadBytes, loadReceipt, workspace } from "./custody/read-files.js";
+import { loadBytes, loadJson, loadReceipt, workspace } from "./custody/read-files.js";
 import { issue, proofReport, verify } from "./custody/snapshot.js";
 import { certifyPacket, studyPacket } from "./custody/transcript.js";
 import { limits } from "./xml/tokenizer.js";
@@ -27,6 +29,8 @@ const help = [
   "send CHUNK RECEIPT BYTES STATION=FILE...",
   "check RECEIPT TRANSCRIPT",
   "compare CHUNK SESSION AT MAX PREVIOUS... -- CURRENT...",
+  "batch CHUNK AT LIMIT [--bytes N] [--out DIR] SESSION... STATION=FILE...",
+  "batch-verify CHUNK BATCH-REPORT STATION=FILE...",
 ].join("\n");
 
 function num(raw: string, label: string, lo = 0, hi = 1_000_000) {
@@ -41,6 +45,25 @@ function argument(values: string[], at: number) {
     throw new RangeError("missing argument at " + (at + 1));
   }
   return values[at];
+}
+
+function parseBatchOptions(values: string[]) {
+  const positional: string[] = [];
+  let bytes: number | undefined;
+  let out: string | undefined;
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i]!;
+    if (value === "--bytes") {
+      bytes = num(argument(values, ++i), "delivery byte limit", 1, limits.stream);
+    } else if (value === "--out") {
+      out = argument(values, ++i);
+    } else if (value.startsWith("--")) {
+      throw new RangeError("unknown batch option " + value);
+    } else {
+      positional.push(value);
+    }
+  }
+  return { positional, bytes, out };
 }
 
 export async function command(params: string[]) {
@@ -74,6 +97,60 @@ export async function command(params: string[]) {
     }
     return action === "send" ? studyPacket(archive, input, num(args[1], "transfer access", 1, limits.stream))
       : proofReport(archive, input, num(args[1], "limit", 1, 200));
+  }
+  if (action === "batch") {
+    const options = parseBatchOptions(args);
+    const at = num(argument(options.positional, 0), "review time");
+    const limit = num(argument(options.positional, 1), "diagnostic cap", 1, 200);
+    const rest = options.positional.slice(2);
+    const sessions = rest.filter(value => !value.includes("="));
+    const files = rest.filter(value => value.includes("="));
+    if (!sessions.length) {
+      throw new RangeError("batch needs at least one group session id");
+    }
+    if (!files.length) {
+      throw new RangeError("batch needs station sources written as id=path");
+    }
+    const table = await read(files);
+    const report = batchSignOff(table, sessions, at, {
+      diagnosticLimit: limit,
+      ...(options.bytes === undefined ? {} : { packetBytes: options.bytes }),
+    });
+    const written: string[] = [];
+    if (options.out) {
+      await mkdir(options.out, { recursive: true });
+      const reportPath = join(options.out, "batch-report.json");
+      await writeFile(reportPath, JSON.stringify(report, null, 2) + "\n");
+      written.push(reportPath);
+      for (const group of report.groups) {
+        if (group.receipt) {
+          const receiptPath = join(options.out, group.session + ".receipt.json");
+          await writeFile(receiptPath, JSON.stringify(group.receipt, null, 2) + "\n");
+          written.push(receiptPath);
+          if (options.bytes !== undefined) {
+            const pack = studyPacket(table, group.receipt, options.bytes);
+            if (pack.ready) {
+              const packetPath = join(options.out, group.session + ".packet.xml");
+              await writeFile(packetPath, pack.xml);
+              written.push(packetPath);
+            }
+          }
+        } else {
+          const gapPath = join(options.out, group.session + ".gaps.json");
+          await writeFile(gapPath, JSON.stringify({
+            session: group.session, status: group.status, problems: group.problems,
+            gapCount: group.gapCount, gaps: group.gaps,
+          }, null, 2) + "\n");
+          written.push(gapPath);
+        }
+      }
+    }
+    return { ...report, written };
+  }
+  if (action === "batch-verify") {
+    const report = asBatchReport(await loadJson(argument(args, 0), limits.stream));
+    const table = await read(args.slice(1));
+    return replayBatch(table, report);
   }
   if (action === "learner") {
     return learnerHistory(await read(args.slice(4)), code(args[0]), code(args[1]), num(args[2], "time"), num(args[3], "limit", 1, 200));

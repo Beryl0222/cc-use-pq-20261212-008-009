@@ -65,6 +65,10 @@ export async function loadBytes(path: string, cap: number) {
 }
 
 export async function loadReceipt(path: string) {
-  const bytes = await loadBytes(path, 8 * 1024 * 1024);
+  return loadJson(path, 8 * 1024 * 1024);
+}
+
+export async function loadJson(path: string, cap = 8 * 1024 * 1024): Promise<unknown> {
+  const bytes = await loadBytes(path, cap);
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
 }
